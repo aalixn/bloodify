@@ -1,0 +1,55 @@
+# Builds Bloodify.app on one of GitHub's Macs. The finished app is under "Artifacts" on the page of the run.
+name: Build Mac app
+
+on:
+  push:
+    branches: [fix-visuals-after-pause]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The installer checks the download against its published checksums.
+      - name: Install Blood 0.0.23
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.23
+
+      - name: Fetch packages and check
+        run: |
+          source env.sh
+          xcodebuild -version
+          blood --version
+          blood pkg fetch
+          blood check bloodify sound
+
+      - name: Test the pause fix
+        run: |
+          source env.sh
+          blood test 'bloodify.the visuals hear on after a pause that emptied the speaker'
+          blood test 'sound.a gap makes a new cushion, a pause drops, and a faster clock never piles up'
+          blood test 'sound.what is tapped goes through equalizer and speaker whole and in order'
+
+      - name: Build
+        run: app/bloodify/build.sh
+
+      - name: Pack
+        run: app/bloodify/release.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bloodify-pause-fix
+          path: |
+            out/release/*.dmg
+            out/release/*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 30
