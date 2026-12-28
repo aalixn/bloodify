@@ -11,7 +11,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    # GitHub is short of Macs: two kinds are asked, and either one is enough.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +52,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Bloodify-pause-fix
+          name: Bloodify-pause-fix-${{ matrix.mac }}
           path: |
             out/release/*.dmg
             out/release/*.dmg.sha256
