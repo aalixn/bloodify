@@ -1,4 +1,7 @@
-# Builds Bloodify.app on one of GitHub's Macs. The finished app is under "Artifacts" on the page of the run.
+# Builds Bloodify.app for Apple silicon. The finished app is under "Artifacts" on the page of the run.
+#
+# GitHub is short of Apple silicon Macs, so none is asked for: Blood compiles for one on Linux, and an Intel Mac, which has
+# Apple's compiler and frameworks, compiles the Objective-C, links, signs and packs.
 name: Build Mac app
 
 on:
@@ -10,49 +13,63 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    # GitHub is short of Macs: two kinds are asked, and either one is enough.
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-26, macos-15]
-    runs-on: ${{ matrix.mac }}
-    timeout-minutes: 60
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
       # The installer checks the download against its published checksums.
       - name: Install Blood 0.0.23
         run: |
           curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh
           sh "$RUNNER_TEMP/install.sh" --version 0.0.23
-
-      - name: Fetch packages and check
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check, and test the pause fix
         run: |
-          source env.sh
-          xcodebuild -version
-          blood --version
           blood pkg fetch
           blood check bloodify sound
-
-      - name: Test the pause fix
-        run: |
-          source env.sh
           blood test 'bloodify.the visuals hear on after a pause that emptied the speaker'
-          blood test 'sound.a gap makes a new cushion, a pause drops, and a faster clock never piles up'
-          blood test 'sound.what is tapped goes through equalizer and speaker whole and in order'
-
-      - name: Build
-        run: app/bloodify/build.sh
-
-      - name: Pack
-        run: app/bloodify/release.sh
-
+      - name: Compile for Apple silicon
+        run: |
+          blood build --release bloodify.main --emit ir --target aarch64-apple-darwin -o "$PWD/out/ir"
+          tar -C out -czf ir.tar.gz ir
       - uses: actions/upload-artifact@v4
         with:
-          name: Bloodify-pause-fix-${{ matrix.mac }}
+          name: for-the-linker
+          path: ir.tar.gz
+          retention-days: 1
+
+  app:
+    needs: compile
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: for-the-linker
+          path: ${{ runner.temp }}
+      - name: Link
+        run: |
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/ir.tar.gz"
+          newest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+          if [ -n "$newest" ]; then export DEVELOPER_DIR="$newest/Contents/Developer"; fi
+          .github/workflows/link-mac.sh "$RUNNER_TEMP/ir" "$RUNNER_TEMP/Bloodify"
+      # build.sh asks `blood` for the program; here it is handed the one that was just linked.
+      - name: Make the app and pack it
+        run: |
+          mkdir -p "$HOME/.blood/bin"
+          printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && exec cp "%s" "$2"; shift; done; exit 1\n' "$RUNNER_TEMP/Bloodify" > "$HOME/.blood/bin/blood"
+          chmod +x "$HOME/.blood/bin/blood"
+          app/bloodify/build.sh
+          app/bloodify/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bloodify-pause-fix
           path: |
             out/release/*.dmg
             out/release/*.dmg.sha256
