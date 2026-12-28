@@ -1,0 +1,34 @@
+/// What the visuals hear when the player pauses, goes on, or empties its speaker.
+namespace bloodify
+
+/// Plays `n` pieces of 20 ms, and answers how many frames the ear got.
+priv fn plays(mut h: Hand, ring: std.sync.Mutex<Ring>, mut heard: u64, turn: u64, n: u64) -> u64 {
+    let was = h.ear[0].heard()
+    let piece: Vec<f32> = Vec.filled(1764, 0.25)
+    for _ in 0..n {
+        ring.with { mut r => r.add(piece) }
+        heard += 882
+        h.listen(Now { playing: true, heard, turn, at_ns: 0 }, 0, ring)
+    }
+    h.ear[0].heard() - was
+}
+
+test "the visuals hear on after a pause that emptied the speaker" {
+    let ring = std.sync.Mutex.new(Ring.new())
+    let h = Hand { ear: [visuals.Ear.new()], turn: 0, heard: 0, part: [] }
+    ring.with { mut r => r.turn = 1 }
+    let heard: u64 = 0
+    assert plays(mut h, ring, mut heard, 1, 500) >= 499 * 882
+    // Paused: Soloist's way empties the speaker, which counts from 0 again. Without a new turn nothing is heard any more.
+    heard = 0
+    let deaf = plays(mut h, ring, mut heard, 1, 100)
+    assert deaf == 0
+    // With one it goes on at once.
+    heard = 0
+    ring.with { mut r =>
+        r.end = 0
+        r.turn = 2
+    }
+    assert plays(mut h, ring, mut heard, 2, 100) >= 99 * 882
+    let _ = std.sync.Mutex.into_inner(move ring)
+}
